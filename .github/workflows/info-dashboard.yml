@@ -1,0 +1,42 @@
+# Haalt de gegevens voor Theo's Info dashboard op en zet ze in info-dashboard.json
+# (te lezen via GitHub Pages): bekendmakingen gemeente Weert en CBS-cijfers per gemeente.
+# Staat los van de nieuwsrobot (nieuws.yml); die blijft ongewijzigd.
+name: Info dashboard gegevens
+
+on:
+  schedule:
+    - cron: "43 */3 * * *"      # elke 3 uur
+  workflow_dispatch:            # handmatig starten via het tabblad Actions
+
+permissions:
+  contents: write
+
+concurrency:
+  group: info-dashboard
+  cancel-in-progress: false
+
+jobs:
+  ophalen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bekendmakingen en CBS-cijfers ophalen
+        run: python info_dashboard.py || echo "Ophalen mislukt, volgende keer opnieuw"
+      - name: Opslaan
+        run: |
+          git config user.name "nieuws-robot"
+          git config user.email "nieuws-robot@users.noreply.github.com"
+          git add info-dashboard.json
+          if git diff --cached --quiet; then
+            echo "Geen wijzigingen"
+          else
+            git commit -q -m "Info dashboard bijgewerkt $(date -u +'%Y-%m-%d %H:%M') UTC"
+            for poging in 1 2 3; do
+              git pull --rebase -q && git push -q && break
+              sleep 10
+            done
+          fi
