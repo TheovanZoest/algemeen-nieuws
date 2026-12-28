@@ -5,6 +5,8 @@
 # Daarom blijft elke ronde ongeveer 5,5 uur actief en haalt hij zelf
 # elke 15 minuten het nieuws op. Elk uur wordt een nieuwe ronde ingepland;
 # die wacht netjes tot de vorige klaar is. Zo is er (bijna) altijd vers nieuws.
+# Bovendien start elke ronde aan het eind zelf de volgende, ook na een storing.
+# De planning per uur blijft als vangnet bestaan.
 name: Nieuws ophalen
 
 on:
@@ -46,3 +48,35 @@ jobs:
             if [ $(( $(date +%s) + 15*60 )) -gt $einde ]; then break; fi
             sleep 900
           done
+
+  volgende:
+    # Start de volgende ronde, ook als 'ophalen' mislukte (niet als je zelf op Cancel klikt).
+    needs: ophalen
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+    steps:
+      - name: Volgende ronde starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTAAT: ${{ needs.ophalen.result }}
+        run: |
+          if [ "$RESULTAAT" != "success" ]; then
+            # Twee keer achter elkaar mislukt? Dan niet blijven herhalen (en mailen):
+            # de planning per uur probeert het later opnieuw.
+            vorige=$(gh run list --workflow nieuws.yml --status completed --limit 1 --json conclusion --jq '.[0].conclusion // ""')
+            if [ "$vorige" = "failure" ]; then
+              echo "Ook de vorige ronde mislukte; de planning per uur neemt het over"
+              exit 0
+            fi
+            sleep 120
+          fi
+          wachtend=$(gh run list --workflow nieuws.yml --limit 20 --json status --jq '[.[] | select(.status=="pending" or .status=="queued")] | length')
+          if [ "${wachtend:-0}" -gt 0 ]; then
+            echo "Er staat al een volgende ronde klaar"
+          else
+            gh workflow run nieuws.yml --ref main
+          fi
